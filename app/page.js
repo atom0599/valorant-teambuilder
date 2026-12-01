@@ -1850,7 +1850,8 @@ export default function Page() {
     if (!selected.length || pastSaving) return;
     setPastSaving(true);
     setPastMsg('현재 티어 조회 중…');
-    const { saved, duplicate, failed } = await saveCustomMatches(selected);
+    const { saved, duplicate, failed, denied } = await saveCustomMatches(selected);
+    if (denied && !saved) { setPastMsg('관리자 로그인이 풀려 있어 저장하지 못했습니다. 관리자로 다시 로그인한 뒤 눌러 주세요.'); setPastSaving(false); return; }
     setPastCandidates((list) => list.filter((m) => !selected.some((s) => s.id === m.id)));
     setPastMsg(`${saved}경기 저장됨${duplicate ? ` · 이미 저장된 경기 ${duplicate}개` : ''}${failed ? ` · 실패 ${failed}개` : ''}`);
     setPastSaving(false);
@@ -1861,7 +1862,7 @@ export default function Page() {
     selected.forEach((m) => { m.redPlayers.forEach((p) => allNames.add(p.name)); m.bluePlayers.forEach((p) => allNames.add(p.name)); });
     const tierByName = await fetchCurrentTiers(allNames);
 
-    let saved = 0, duplicate = 0, failed = 0;
+    let saved = 0, duplicate = 0, failed = 0, denied = 0;
     for (const m of selected) {
       const redIsA = m.redRounds > m.blueRounds;
       try {
@@ -1882,11 +1883,12 @@ export default function Page() {
           })
         });
         const d = await res.json().catch(() => ({}));
+        if (res.status === 403) { denied++; continue; }
         if (!res.ok) { failed++; continue; }
         if (d.duplicate) duplicate++; else { saved++; if (d.records) setRecords(d.records); }
       } catch { failed++; }
     }
-    return { saved, duplicate, failed };
+    return { saved, duplicate, failed, denied };
   }
 
   // ---- 내전 결과 불러오기: one click after a match ends. Picks an anchor
@@ -1924,7 +1926,8 @@ export default function Page() {
       if (!fresh.length) { setQuickMsg(list.length ? '최근 12시간 내전은 이미 모두 저장되어 있습니다.' : '최근 12시간 안에 끝난 내전을 찾지 못했습니다. 경기 직후라면 1~2분 뒤 다시 시도해 보세요.'); return; }
 
       setQuickMsg(`${fresh.length}경기 저장 중…`);
-      const { saved, duplicate, failed } = await saveCustomMatches(fresh);
+      const { saved, duplicate, failed, denied } = await saveCustomMatches(fresh);
+      if (denied && !saved) { setQuickMsg('관리자 로그인이 풀려 있어 저장하지 못했습니다. 관리자로 다시 로그인한 뒤 눌러 주세요.'); return; }
       const latest = fresh.reduce((a, b) => (Date.parse(b.startedAt) > Date.parse(a.startedAt) ? b : a));
       setQuickMsg(`${saved}경기 저장됨 (최근: ${latest.koMap} ${Math.max(latest.redRounds, latest.blueRounds)}:${Math.min(latest.redRounds, latest.blueRounds)})${duplicate ? ` · 이미 저장된 경기 ${duplicate}개` : ''}${failed ? ` · 실패 ${failed}개` : ''}`);
       if (saved) { setStatView('match'); setMatchSort('newest'); }
@@ -2975,11 +2978,11 @@ export default function Page() {
                       {finished ? '밴픽 완료' : pendingShow ? '진영 선택' : step ? `${step[0] === 'decider' ? '데사이더' : `${teamName(step[1])} ${step[0] === 'ban' ? '밴' : '픽'}`} 차례` : '밴픽 대기'}
                     </div>
                     <div style={{ fontSize: 13, color: '#8B949E' }}>
-                      {finished ? (quickMsg || '경기가 끝나면 오른쪽 버튼으로 결과를 바로 저장하세요.') : myTurn ? '내 차례입니다. 맵 또는 진영을 선택하세요.' : '상대 주장의 선택을 기다리는 중 — 관전 모드'}
+                      {finished ? (quickMsg || (isAdmin ? '경기가 끝나면 오른쪽 버튼으로 결과를 바로 저장하세요.' : '경기 결과는 관리자가 저장합니다.')) : myTurn ? '내 차례입니다. 맵 또는 진영을 선택하세요.' : '상대 주장의 선택을 기다리는 중 — 관전 모드'}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    {finished && <button onClick={quickImportLatest} disabled={quickImporting} style={{ background: '#C8F24C', color: '#0B0D10', border: 'none', borderRadius: 10, padding: '11px 18px', fontSize: 13, fontWeight: 700, cursor: quickImporting ? 'default' : 'pointer', opacity: quickImporting ? .6 : 1, flex: 'none' }}>{quickImporting ? '불러오는 중…' : '내전 결과 불러오기'}</button>}
+                    {finished && isAdmin && <button onClick={quickImportLatest} disabled={quickImporting} style={{ background: '#C8F24C', color: '#0B0D10', border: 'none', borderRadius: 10, padding: '11px 18px', fontSize: 13, fontWeight: 700, cursor: quickImporting ? 'default' : 'pointer', opacity: quickImporting ? .6 : 1, flex: 'none' }}>{quickImporting ? '불러오는 중…' : '내전 결과 불러오기'}</button>}
                     <div style={{ fontSize: 12, fontWeight: 700, borderRadius: 999, padding: '8px 14px', background: myRole ? (myRole === 'A' ? '#FF4B5720' : '#2FD3B720') : '#1B2027', color: myRole ? (myRole === 'A' ? '#FF4B57' : '#2FD3B7') : '#8B949E', border: `1px solid ${myRole ? (myRole === 'A' ? '#FF4B5755' : '#2FD3B755') : '#262C34'}` }}>
                       {myRole ? teamName(myRole) + ' 주장' : '관전자'}
                     </div>
