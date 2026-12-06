@@ -1392,17 +1392,6 @@ export default function Page() {
     setSel(null);
     setScreen('balance');
   }
-  // 승리 확률: 두 팀 실력 점수 합의 차이(티어 칸 단위, 밸런싱에 쓴 바로 그
-  // 점수)를 로지스틱 곡선에 넣는다. 합이 5칸 차이(5명 평균으로 1칸)면 약
-  // 56 : 44, 10칸이면 약 62 : 38. 처음엔 0.12로 잡았더니 한 명만 바꿔도
-  // 50 → 80%대로 튀어서 완만하게 줄였고, 내전은 변수가 많으니 15~85%로 자른다.
-  // 실제 결과로 맞춘 값이 아니라 대략적인 추정.
-  function winChance(t) {
-    const sum = (list) => (list || []).reduce((s, p) => s + (p.skill ?? p.tier ?? 0), 0);
-    const diff = sum(t?.A) - sum(t?.B);
-    const a = Math.min(85, Math.max(15, Math.round(100 / (1 + Math.exp(-0.05 * diff)))));
-    return { A: a, B: 100 - a };
-  }
   function balance() { rebalanceRankRef.current = 0; runBalance(0); }
   function rebalance() { rebalanceRankRef.current += 1; runBalance(rebalanceRankRef.current); }
 
@@ -2144,12 +2133,18 @@ export default function Page() {
     Object.entries(records).forEach(([id, r]) => {
       (r.matches || []).forEach((m) => {
         let entry = byDate.get(m.date);
-        if (!entry) { entry = { date: m.date, map: m.map, score: m.score, winners: [], losers: [] }; byDate.set(m.date, entry); }
-        (m.result === '승' ? entry.winners : entry.losers).push({ id, tier: m.tier, tierIcon: m.tierIcon, agent: m.agent, agentIcon: m.agentIcon, kills: m.kills, deaths: m.deaths, assists: m.assists, acs: m.acs, hsPct: m.hsPct, combat: m.combat ?? null, mvp: m.mvp ?? null });
+        if (!entry) { entry = { date: m.date, map: m.map, score: m.score, rounds: null, winners: [], losers: [] }; byDate.set(m.date, entry); }
+        // 라운드 흐름: 각자 기록에 '자기 팀 기준' W/L 문자열이 있어서, 승리팀
+        // 선수 것은 그대로, 패배팀 선수 것은 뒤집으면 승리팀 기준이 된다.
+        if (!entry.rounds && typeof m.rounds === 'string' && m.rounds) {
+          entry.rounds = m.result === '승' ? m.rounds : [...m.rounds].map((c) => (c === 'W' ? 'L' : 'W')).join('');
+        }
+        (m.result === '승' ? entry.winners : entry.losers).push({ id, tier: m.tier, tierIcon: m.tierIcon, agent: m.agent, agentIcon: m.agentIcon, kills: m.kills, deaths: m.deaths, assists: m.assists, acs: m.acs, hsPct: m.hsPct, combat: m.combat ?? null, mvp: m.mvp ?? null, firstKills: m.firstKills ?? null, firstDeaths: m.firstDeaths ?? null, plants: m.plants ?? null, defuses: m.defuses ?? null, clutches: m.clutches ?? null });
       });
     });
-    const byName = (a, b) => a.id.localeCompare(b.id);
-    byDate.forEach((e) => { e.winners.sort(byName); e.losers.sort(byName); });
+    // 스탯이 있는 경기(불러온 내전)는 ACS 높은 순, 없으면 이름순.
+    const order = (a, b) => (b.acs ?? -1) - (a.acs ?? -1) || a.id.localeCompare(b.id);
+    byDate.forEach((e) => { e.winners.sort(order); e.losers.sort(order); });
     return [...byDate.values()]
       .sort((a, b) => (matchSort === 'oldest' ? a.date - b.date : b.date - a.date));
   }, [records, matchSort]);
@@ -2726,29 +2721,6 @@ export default function Page() {
                     <button onClick={() => setScreen('setup')} style={{ background: '#FF4B57', color: '#0B0D10', border: 'none', borderRadius: 12, padding: '12px 18px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>매치 설정으로</button>
                   </div>
                 </div>
-                {!!teams?.A?.length && !!teams?.B?.length && (() => {
-                  const wc = winChance(teams);
-                  return (
-                    <div style={{ ...card, padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 }}>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                          <span style={{ fontSize: 12, color: '#FF4B57', fontWeight: 700 }}>팀 A</span>
-                          <span style={{ fontFamily: "'Archivo'", fontWeight: 800, fontSize: 28, lineHeight: 1, color: '#FF4B57' }}>{wc.A}%</span>
-                        </div>
-                        <div style={{ fontSize: 11, color: '#8B949E', letterSpacing: '.06em' }}>승리 확률</div>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                          <span style={{ fontFamily: "'Archivo'", fontWeight: 800, fontSize: 28, lineHeight: 1, color: '#2FD3B7' }}>{wc.B}%</span>
-                          <span style={{ fontSize: 12, color: '#2FD3B7', fontWeight: 700 }}>팀 B</span>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', background: '#22282F' }}>
-                        <div style={{ width: `${wc.A}%`, background: 'linear-gradient(90deg,#B8303B,#FF4B57)', transition: 'width .5s cubic-bezier(.2,.7,.3,1)' }} />
-                        <div style={{ width: `${wc.B}%`, background: 'linear-gradient(90deg,#2FD3B7,#1E9C87)', transition: 'width .5s cubic-bezier(.2,.7,.3,1)' }} />
-                      </div>
-                      <div style={{ fontSize: 11, color: '#6B737C' }}>밸런싱에 쓴 실력 점수({balanceMode === 'customs' || balanceMode === 'customsFresh' ? '티어 + 내전 스탯' : '티어 + K:D'}) 차이로 계산한 대략적인 예상입니다. 선수를 바꾸면 바로 다시 계산됩니다.</div>
-                    </div>
-                  );
-                })()}
                 {!!teams && (() => {
                   const customs = balanceMode === 'customs' || balanceMode === 'customsFresh';
                   const li = { margin: '2px 0' };
@@ -2756,7 +2728,7 @@ export default function Page() {
                     <details style={{ ...card, padding: '12px 18px', fontSize: 12, color: '#B8BEC6', lineHeight: 1.6 }}>
                       <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#E8EAEC' }}>실력 점수는 어떻게 계산되나요?</summary>
                       <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <div>선수 카드의 <b style={{ color: '#E8EAEC' }}>실력 16.5 ({customs ? '내전' : 'K:D'} +0.5)</b>는 <b style={{ color: '#E8EAEC' }}>기준 티어 칸 16 + 보정 0.5</b>라는 뜻입니다. 두 팀의 실력 점수 합 차이가 가장 작게 나누고, 승리 확률도 이 차이로 계산합니다.</div>
+                        <div>선수 카드의 <b style={{ color: '#E8EAEC' }}>실력 16.5 ({customs ? '내전' : 'K:D'} +0.5)</b>는 <b style={{ color: '#E8EAEC' }}>기준 티어 칸 16 + 보정 0.5</b>라는 뜻입니다. 두 팀의 실력 점수 합 차이가 가장 작게 나눕니다.</div>
                         <div>
                           <div style={{ color: '#E8EAEC', fontWeight: 600 }}>기준 티어 칸</div>
                           <div>아이언 1을 0으로 두고 한 티어마다 1칸씩 올라갑니다. 골드 1 = 9, 플래티넘 1 = 12, 다이아 1 = 15, 초월자 1 = 18, 불멸 1 = 21, 레디언트 = 24. 이번 시즌 티어를 쓰고, 이번 시즌 배치를 안 했으면 최고 티어, 그것도 없으면 0입니다.</div>
@@ -2802,7 +2774,7 @@ export default function Page() {
                             <div>평균 {list.length ? TIERS[Math.round(avg)]?.label : '—'}</div>
                             {list.length > 0 && list.every((p) => p.skill != null) && (() => {
                               const total = list.reduce((a, p) => a + p.skill, 0);
-                              return <div title="밸런싱과 승리 확률에 쓰는 실력 점수의 팀 합계와 평균">실력 합 <span style={{ color: color }}>{total.toFixed(1)}</span> · 평균 <span style={{ color: color }}>{(total / list.length).toFixed(1)}</span></div>;
+                              return <div title="밸런싱에 쓰는 실력 점수의 팀 합계와 평균">실력 합 <span style={{ color: color }}>{total.toFixed(1)}</span> · 평균 <span style={{ color: color }}>{(total / list.length).toFixed(1)}</span></div>;
                             })()}
                           </div>
                         </div>
@@ -2825,7 +2797,7 @@ export default function Page() {
                                     {p.skill != null && (() => {
                                       // 실력 점수 = 기준 티어 칸 + 보정. 보정은 점수에서 기준 칸을 뺀 값.
                                       const adj = Math.round((p.skill - (p.base ?? p.tier ?? 0)) * 10) / 10;
-                                      return <span title="밸런싱과 승리 확률에 쓰는 실력 점수 (티어 칸 + 보정)"> · 실력 {p.skill.toFixed(1)}{p.adjKind && adj ? <span style={{ color: adj > 0 ? '#C8F24C' : '#E1424F' }}> ({p.adjKind} {adj > 0 ? '+' : '−'}{Math.abs(adj).toFixed(1)})</span> : null}</span>;
+                                      return <span title="밸런싱에 쓰는 실력 점수 (티어 칸 + 보정)"> · 실력 {p.skill.toFixed(1)}{p.adjKind && adj ? <span style={{ color: adj > 0 ? '#C8F24C' : '#E1424F' }}> ({p.adjKind} {adj > 0 ? '+' : '−'}{Math.abs(adj).toFixed(1)})</span> : null}</span>;
                                     })()}
                                   </div>
                                 </div>
@@ -3302,16 +3274,107 @@ export default function Page() {
                           <div style={{ display: 'grid', gridTemplateRows: expanded ? '1fr' : '0fr', transition: 'grid-template-rows .4s cubic-bezier(.2,.7,.3,1)' }}>
                           <div inert={!expanded} style={{ overflow: 'hidden', minHeight: 0 }}>
                             <div style={{ background: '#14181D', padding: 16, display: 'flex', flexDirection: 'column', gap: 14, opacity: expanded ? 1 : 0, transition: 'opacity .3s ease' }}>
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 20 }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#C8F24C', letterSpacing: '.06em' }}>승리</div>
-                                  {mt.winners.map(row)}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#8B949E', letterSpacing: '.06em' }}>패배</div>
-                                  {mt.losers.map(row)}
-                                </div>
-                              </div>
+                              {mt.rounds && (() => {
+                                // 라운드 흐름: 승리팀 기준 W/L. 12라운드에서 공수 교대, 24 이후는 연장.
+                                const rs = [...mt.rounds];
+                                const half = (from, to) => rs.slice(from, to);
+                                const groups = [[0, 12, '전반'], [12, 24, '후반'], [24, rs.length, '연장']].filter(([f, t]) => half(f, t).length);
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                                      <div style={{ fontSize: 11, fontWeight: 700, color: '#E8EAEC', letterSpacing: '.06em' }}>라운드 흐름</div>
+                                      <div style={{ fontSize: 10, color: '#8B949E' }}>
+                                        {groups.map(([f, t, label]) => {
+                                          const w = half(f, t).filter((c) => c === 'W').length;
+                                          return `${label} ${w}:${half(f, t).length - w}`;
+                                        }).join(' · ')}
+                                      </div>
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                                      {groups.map(([f, t, label]) => (
+                                        <div key={label} style={{ display: 'flex', gap: 3 }}>
+                                          {half(f, t).map((c, i) => (
+                                            <div key={i} title={`${f + i + 1}라운드 · ${c === 'W' ? '승리팀' : '패배팀'} 득점`} style={{ width: 14, height: 22, borderRadius: 4, background: c === 'W' ? '#C8F24C' : '#3A424C', opacity: c === 'W' ? .9 : 1, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', fontSize: 8, fontFamily: "'IBM Plex Mono'", color: c === 'W' ? '#1E2A00' : '#8B949E', paddingBottom: 1 }}>{f + i + 1}</div>
+                                          ))}
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 12, fontSize: 10, color: '#8B949E' }}>
+                                      <span><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: '#C8F24C', marginRight: 4 }} />승리팀 득점</span>
+                                      <span><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: '#3A424C', marginRight: 4 }} />패배팀 득점</span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+                              {[['승리', mt.winners, '#C8F24C'], ['패배', mt.losers, '#8B949E']].map(([label, list, color]) => {
+                                const hasStats = list.some((p) => p.kills != null);
+                                if (!hasStats) {
+                                  return (
+                                    <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+                                      <div style={{ fontSize: 11, fontWeight: 700, color, letterSpacing: '.06em' }}>{label}</div>
+                                      {list.map(row)}
+                                    </div>
+                                  );
+                                }
+                                const sum = (k) => list.reduce((a, p) => a + (p[k] ?? 0), 0);
+                                const has = (k) => list.some((p) => p[k] != null);
+                                const avgAcs = Math.round(sum('acs') / Math.max(1, list.filter((p) => p.acs != null).length));
+                                const tk = sum('kills'), td = sum('deaths');
+                                const cols = [
+                                  ['K / D / A', (p) => `${p.kills}/${p.deaths}/${p.assists}`, '킬 / 데스 / 어시스트'],
+                                  ['K/D', (p) => (p.deaths ? (p.kills / p.deaths).toFixed(2) : String(p.kills ?? '—')), '킬 ÷ 데스'],
+                                  ['ACS', (p) => p.acs ?? '—', '평균 전투 점수'],
+                                  ['HS%', (p) => (p.hsPct != null ? `${p.hsPct}%` : '—'), '헤드샷 비율'],
+                                  ...(has('firstKills') ? [
+                                    ['FK', (p) => p.firstKills ?? '—', '퍼스트 킬 (라운드 첫 킬)'],
+                                    ['FD', (p) => p.firstDeaths ?? '—', '퍼스트 데스 (라운드 첫 사망)'],
+                                    ['설치', (p) => p.plants ?? '—', '스파이크 설치'],
+                                    ['해체', (p) => p.defuses ?? '—', '스파이크 해체'],
+                                    ['클러치', (p) => p.clutches ?? '—', '혼자 남아서 이긴 라운드']
+                                  ] : [])
+                                ];
+                                const grid = { display: 'grid', gridTemplateColumns: `minmax(150px,1.6fr) repeat(${cols.length}, minmax(44px,.6fr))`, alignItems: 'center', gap: 8, minWidth: 150 + cols.length * 52 };
+                                const num = { fontFamily: "'IBM Plex Mono'", fontSize: 11, textAlign: 'right', color: '#E8EAEC', whiteSpace: 'nowrap' };
+                                return (
+                                  <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                                      <div style={{ fontSize: 11, fontWeight: 700, color, letterSpacing: '.06em' }}>{label}</div>
+                                      <div style={{ fontSize: 10, color: '#8B949E', fontFamily: "'IBM Plex Mono'" }}>
+                                        팀 킬 {tk} · 팀 K/D {td ? (tk / td).toFixed(2) : tk} · 평균 ACS {avgAcs}{has('firstKills') ? ` · FK ${sum('firstKills')}` : ''}{has('plants') ? ` · 설치 ${sum('plants')}` : ''}
+                                      </div>
+                                    </div>
+                                    <div style={{ overflowX: 'auto' }}>
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                        <div style={{ ...grid, fontSize: 10, color: '#6B737C', borderBottom: '1px solid #262C34', paddingBottom: 6 }}>
+                                          <div>선수</div>
+                                          {cols.map(([h, , tip]) => <div key={h} title={tip} style={{ textAlign: 'right', whiteSpace: 'nowrap', cursor: 'help' }}>{h}</div>)}
+                                        </div>
+                                        {list.map((p, idx) => (
+                                          <div key={p.id} style={{ ...grid, animation: expanded ? 'fadeUp .4s cubic-bezier(.2,.7,.3,1) both' : 'none', animationDelay: `${120 + idx * 45}ms` }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                              {p.agentIcon
+                                                ? <img src={p.agentIcon} alt={agentKo(p.agent) || ''} title={agentKo(p.agent) || ''} style={{ width: 28, height: 28, borderRadius: 7, flex: 'none' }} />
+                                                : <div style={{ width: 28, height: 28, borderRadius: 7, background: '#252C34', flex: 'none' }} />}
+                                              <div style={{ minWidth: 0 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                                                  <div style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{p.id}</div>
+                                                  {mvp?.id === p.id && <span title="경기 MVP (인게임 기준)" style={{ flex: 'none', fontFamily: "'Archivo'", fontSize: 9, fontWeight: 800, letterSpacing: '.06em', color: '#4A3200', background: 'linear-gradient(145deg,#FFE29A,#E8B23D)', borderRadius: 5, padding: '2px 5px' }}>MVP</span>}
+                                                  {teamMvp?.id === p.id && <span title="팀 MVP (인게임 기준)" style={{ flex: 'none', fontFamily: "'Archivo'", fontSize: 9, fontWeight: 800, letterSpacing: '.06em', color: '#1E2630', background: 'linear-gradient(145deg,#E4EAF0,#A9B4BF)', borderRadius: 5, padding: '2px 5px' }}>팀 MVP</span>}
+                                                </div>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 3, fontFamily: "'IBM Plex Mono'", fontSize: 10, color: '#8B949E', whiteSpace: 'nowrap' }}>
+                                                  {p.tierIcon && <img src={p.tierIcon} alt="" style={{ width: 12, height: 12, flex: 'none' }} />}
+                                                  <span>{tierPill(p.tier).label}{p.agent ? ` · ${agentKo(p.agent)}` : ''}</span>
+                                                </div>
+                                              </div>
+                                            </div>
+                                            {cols.map(([h, f]) => <div key={h} style={num}>{f(p)}</div>)}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
                               {isAdmin && (
                                 <button onClick={() => deleteRecord({ date: mt.date }, '이 경기를 모든 선수의 전적에서 삭제할까요?')} style={{ alignSelf: 'flex-end', background: 'transparent', color: '#E1424F', border: '1px solid #E1424F66', borderRadius: 8, padding: '3px 8px', fontSize: 11, cursor: 'pointer' }}>삭제</button>
                               )}
@@ -3646,10 +3709,8 @@ export default function Page() {
                     return { avg, kd, n: list.length };
                   };
                   const A = stat('A'), B = stat('B');
-                  const wc = A.n && B.n ? winChance(teams) : null;
                   const bar = (color, ratio) => ({ display: 'inline-block', width: 3, height: Math.max(8, Math.round(8 + ratio * 10)), borderRadius: 2, background: color });
                   const rows = [
-                    ['승리 확률', wc ? `${wc.A}%` : '—', wc ? `${wc.B}%` : '—', wc ? wc.A / 100 : 0, wc ? wc.B / 100 : 0],
                     ['평균 티어', A.n ? TIERS[Math.round(A.avg)]?.label.replace(/\s\d/, '') : '—', B.n ? TIERS[Math.round(B.avg)]?.label.replace(/\s\d/, '') : '—', A.avg / 24, B.avg / 24],
                     ['평균 K/D', A.n ? A.kd.toFixed(2) : '—', B.n ? B.kd.toFixed(2) : '—', Math.min(1, A.kd / 2), Math.min(1, B.kd / 2)],
                     ['인원', String(A.n), String(B.n), A.n / 5, B.n / 5]
