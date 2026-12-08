@@ -1,4 +1,7 @@
 import { getJSON, getCached, setJSON, withLock, hasKV } from '../../../lib/store';
+import { isAdmin } from '../../../lib/admin';
+import { logAdmin } from '../../../lib/adminLog';
+import { TIERS } from '../../../lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,16 +28,34 @@ export async function GET() {
 
 // body: { id: '닉네임#태그', data: {...} } — merges one player's stats into the shared cache
 // body: { id: '닉네임#태그', tier: { tier, tierIcon, at } } — sets one player's current-season tier
+// body: { id, tier: { manual: true, peak, ... } } — 관리자 전용: API로 조회가 안 되는
+//   계정(오래 게임을 안 해서 HenrikDev가 못 찾는 휴면 계정)의 최고 티어를 직접 넣는다.
+// body: { id, clearManual: true } — 관리자 전용: 직접 넣은 티어를 지운다.
 export async function POST(request) {
   const body = await request.json().catch(() => null);
-  if (!body?.id || (!body?.data && !body?.tier)) return Response.json({ error: 'id and data (or tier) required' }, { status: 400 });
+  if (!body?.id || (!body?.data && !body?.tier && !body?.clearManual)) return Response.json({ error: 'id and data (or tier) required' }, { status: 400 });
+  const manual = !!(body.tier?.manual || body.clearManual);
+  if (manual && !isAdmin(request)) return Response.json({ error: 'admin only' }, { status: 403 });
+  if (body.tier?.manual && !(Number.isInteger(body.tier.peak) && body.tier.peak >= 0 && body.tier.peak < TIERS.length)) {
+    return Response.json({ error: 'invalid tier' }, { status: 400 });
+  }
 
-  return withLock(body.tier ? TIERS_KEY : KEY, async () => {
+  return withLock(body.data ? KEY : TIERS_KEY, async () => {
   try {
+    if (body.clearManual) {
+      const tiers = (await getJSON(TIERS_KEY)) || {};
+      if (tiers[body.id]?.manual) {
+        delete tiers[body.id];
+        await setJSON(TIERS_KEY, tiers);
+        await logAdmin('티어 직접 입력 삭제', body.id);
+      }
+      return Response.json({ tiers, persistent: hasKV });
+    }
     if (body.tier) {
       const tiers = (await getJSON(TIERS_KEY)) || {};
       tiers[body.id] = body.tier;
       await setJSON(TIERS_KEY, tiers);
+      if (body.tier.manual) await logAdmin('티어 직접 입력', `${body.id} → ${TIERS[body.tier.peak].label}`);
       return Response.json({ tiers, persistent: hasKV });
     }
     const all = (await getJSON(KEY)) || {};

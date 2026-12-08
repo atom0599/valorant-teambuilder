@@ -363,7 +363,11 @@ export default function Page() {
           // Keep a locally-fetched entry if it's newer than what the server has
           // (its POST may still be in flight).
           const next = { ...d.tiers };
-          Object.entries(cur).forEach(([id, v]) => { if (!next[id] || (v.at || 0) > (next[id].at || 0)) next[id] = v; });
+          // 서버에 없는 항목은 방금 보낸 것(1분 안)만 남긴다 — 관리자가 지운
+          // 직접 입력 티어가 다른 사람 화면에 계속 남지 않게.
+          Object.entries(cur).forEach(([id, v]) => {
+            if (next[id] ? (v.at || 0) > (next[id].at || 0) : Date.now() - (v.at || 0) < 60000) next[id] = v;
+          });
           return next;
         });
       }).catch(() => {});
@@ -960,6 +964,39 @@ export default function Page() {
       body: JSON.stringify({ id, tier: entry })
     }).catch(() => {});
     return entry;
+  }
+
+  // 관리자 전용: HenrikDev가 못 찾는 휴면 계정(오래 게임을 안 하면 404)의 최고
+  // 티어를 직접 넣는다. 이번 시즌 티어는 모르니 비워 둔다(언랭) — 밸런싱은
+  // 원래도 최고 티어 기준이라 그대로 쓰인다. 나중에 그 계정이 게임을 해서 API
+  // 조회가 되면 새로고침 때 진짜 티어로 덮어쓴다. idx가 null이면 지운다.
+  async function setManualTier(id, idx) {
+    const prev = currentTiersRef.current[id];
+    const entry = idx == null ? null : {
+      tier: null, tierIcon: null, peak: idx,
+      // valorant-api 티어 번호 = TIERS 인덱스 + 3 (0~2는 언랭 · 미사용).
+      peakIcon: `https://media.valorant-api.com/competitivetiers/03621f52-342b-cf4e-4f86-9350a49c6d04/${idx + 3}/smallicon.png`,
+      manual: true, at: Date.now()
+    };
+    setCurrentTiers((c) => {
+      const n = { ...c };
+      if (entry) n[id] = entry; else delete n[id];
+      return n;
+    });
+    try {
+      const res = await fetch('/api/seasonstats', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() },
+        body: JSON.stringify(entry ? { id, tier: entry } : { id, clearManual: true })
+      });
+      if (!res.ok) throw new Error(res.status === 403 ? '관리자 로그인이 만료됐습니다. 다시 로그인해 주세요.' : `저장 실패 (${res.status})`);
+    } catch (e) {
+      setCurrentTiers((c) => {
+        const n = { ...c };
+        if (prev) n[id] = prev; else delete n[id];
+        return n;
+      });
+      window.alert(e.message || '저장 실패');
+    }
   }
 
   /* ---------- season competitive stats (vlr.gg-style table) ---------- */
@@ -2496,6 +2533,22 @@ export default function Page() {
                                     <button onClick={() => { const a = window.prompt(`${r.name}의 부계정 Riot ID (예: 닉네임#KR1)`); if (a) addAlt(r.name, a); }} title="같은 사람이 쓰는 다른 계정을 등록해두면, 그 계정으로 참가해도 전적이 합산됩니다." style={{ fontSize: 10, color: '#8B949E', background: 'transparent', border: '1px dashed #333B45', borderRadius: 999, padding: '2px 8px', cursor: 'pointer' }}>+ 부계정</button>
                                   )}
                                   {isAdmin && (
+                                    <select
+                                      value={currentTiers[r.name]?.manual ? String(currentTiers[r.name].peak) : ''}
+                                      onChange={(e) => {
+                                        const v = e.target.value;
+                                        if (v === 'clear') setManualTier(r.name, null);
+                                        else if (v !== '') setManualTier(r.name, Number(v));
+                                      }}
+                                      title="오래 게임을 안 해서 티어가 조회되지 않는 계정의 최고 티어를 직접 넣습니다. 나중에 조회가 되면 새로고침 때 실제 티어로 바뀝니다."
+                                      style={{ fontSize: 10, color: currentTiers[r.name]?.manual ? '#C8F24C' : '#8B949E', background: '#14181D', border: '1px dashed #333B45', borderRadius: 999, padding: '2px 6px', cursor: 'pointer', maxWidth: 120 }}
+                                    >
+                                      <option value="">티어 직접</option>
+                                      {TIERS.map((t, k) => <option key={k} value={String(k)}>{t.label}</option>)}
+                                      {currentTiers[r.name]?.manual && <option value="clear">직접 입력 지우기</option>}
+                                    </select>
+                                  )}
+                                  {isAdmin && (
                                     <button onClick={() => renameMember(r.name)} title="Riot ID를 바꾼 경우 새 이름으로 바꾸면, 기존 전적이 새 이름으로 옮겨져 같은 사람으로 이어집니다." style={{ fontSize: 10, color: '#8B949E', background: 'transparent', border: '1px dashed #333B45', borderRadius: 999, padding: '2px 8px', cursor: 'pointer' }}>닉변</button>
                                   )}
                                 </div>
@@ -2503,7 +2556,7 @@ export default function Page() {
                               {/* 참가자 등록의 최고 · 현재 티어 칸과 같은 모양 (아이콘 28 + 이름 12). */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                                 {personPeak(r.name)?.peakIcon
-                                  ? <><img src={personPeak(r.name).peakIcon} alt={tierPill(personPeak(r.name).peak).label} title={`최고 ${tierPill(personPeak(r.name).peak).label}`} style={{ width: 28, height: 28, flex: 'none' }} /><span style={{ fontSize: 12, color: '#C6CDD4', whiteSpace: 'nowrap' }}>{tierPill(personPeak(r.name).peak).label}</span></>
+                                  ? <><img src={personPeak(r.name).peakIcon} alt={tierPill(personPeak(r.name).peak).label} title={`최고 ${tierPill(personPeak(r.name).peak).label}${personPeak(r.name).manual ? ' (관리자 직접 입력)' : ''}`} style={{ width: 28, height: 28, flex: 'none' }} /><span style={{ fontSize: 12, color: '#C6CDD4', whiteSpace: 'nowrap' }}>{tierPill(personPeak(r.name).peak).label}</span></>
                                   : <span style={{ fontFamily: "'IBM Plex Mono'", fontSize: 12, color: '#8B949E' }}>—</span>}
                               </div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
